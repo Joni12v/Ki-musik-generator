@@ -1,0 +1,85 @@
+name: KI-Musik Windows Installer Test
+
+on:
+  push:
+    paths:
+      - ".github/workflows/windows-installer-test.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  install-and-start:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download successful Windows build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: KI-Musik-Windows-x64
+          path: artifact
+          repository: ${{ github.repository }}
+          run-id: 46902235659
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify installer exists
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem artifact -Filter "KI-Musik-Setup-0.8.0-x64.exe" -Recurse | Select-Object -First 1
+          if (-not $setup) { throw "Setup-EXE fehlt im Build-Artefakt." }
+          Write-Host "Installer gefunden: $($setup.FullName)"
+          Write-Host "Größe: $([math]::Round($setup.Length / 1MB, 2)) MB"
+
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem artifact -Filter "KI-Musik-Setup-0.8.0-x64.exe" -Recurse | Select-Object -First 1
+          $installDir = Join-Path $env:RUNNER_TEMP "KI-Musik-Test"
+          $log = Join-Path $env:RUNNER_TEMP "ki-musik-setup.log"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$installDir", "/LOG=$log") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log -ErrorAction SilentlyContinue; throw "Installer beendet mit Exitcode $($p.ExitCode)." }
+          $app = Join-Path $installDir "KI-Musik.exe"
+          if (-not (Test-Path $app)) {
+            Get-ChildItem $installDir -Recurse -ErrorAction SilentlyContinue | Select-Object FullName
+            Get-Content $log -ErrorAction SilentlyContinue
+            throw "Installation unvollständig: KI-Musik.exe nicht gefunden."
+          }
+          "INSTALL_OK=$app" | Out-File "$env:RUNNER_TEMP\ki-musik-test-result.txt"
+          Write-Host "Installation erfolgreich: $app"
+
+      - name: Start app and check local web interface
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:RUNNER_TEMP "KI-Musik-Test\KI-Musik.exe"
+          $proc = Start-Process -FilePath $app -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 2
+              if ($proc.HasExited) { throw "KI-Musik wurde beim Start beendet (Exitcode $($proc.ExitCode))." }
+              try {
+                $response = Invoke-WebRequest -Uri "http://127.0.0.1:8099" -TimeoutSec 2 -UseBasicParsing
+                if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 500) {
+                  $ready = $true
+                  break
+                }
+              } catch {}
+            }
+            if (-not $ready) { throw "Weboberfläche antwortet nach 120 Sekunden nicht auf http://127.0.0.1:8099." }
+            Add-Content "$env:RUNNER_TEMP\ki-musik-test-result.txt" "APP_START_OK=HTTP $($response.StatusCode)"
+            Write-Host "Anwendung gestartet; lokale Weboberfläche antwortet mit HTTP $($response.StatusCode)."
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          }
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KI-Musik-Windows-Installtest-Logs
+          path: |
+            ${{ runner.temp }}\ki-musik-setup.log
+            ${{ runner.temp }}\ki-musik-test-result.txt
+          if-no-files-found: ignore
