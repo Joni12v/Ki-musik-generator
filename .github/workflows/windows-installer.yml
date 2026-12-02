@@ -1,6 +1,9 @@
 name: KI Musik Windows Installer
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -49,7 +52,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           if ($LASTEXITCODE -ne 0) { throw "Python-Abhängigkeiten konnten nicht installiert werden." }
-          python -m unittest discover -s tests -v
+          python tests/smoke_test.py
           if ($LASTEXITCODE -ne 0) { throw "Smoke-Tests fehlgeschlagen." }
 
       - name: Inno Setup installieren
@@ -67,7 +70,7 @@ jobs:
         with:
           name: KI-Musik-Windows-x64
           path: |
-            ${{ runner.temp }}/ki-musik-source/KI-Musik-Standalone/artifacts/KI-Musik-Setup-*-x64.exe
-            ${{ runner.temp }}/ki-musik-source/KI-Musik-Standalone/dist/KI-Musik/
+            ${{ runner.temp }}/ki-musik-source/artifacts/KI-Musik-Setup-*-x64.exe
+            ${{ runner.temp }}/ki-musik-source/dist/KI-Musik/
           if-no-files-found: error
           retention-days: 30
