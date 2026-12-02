@@ -1,0 +1,54 @@
+name: Publish KI-Musik v0.8.0 Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/publish-release.yml
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Download successful Windows build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: KI-Musik-Windows-x64
+          repository: Joni12v/Ki-musik-generator
+          run-id: 46902235659
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify installer
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -Path . -Filter 'KI-Musik-Setup-*-x64.exe' -Recurse | Select-Object -First 1
+          if (-not $installer) {
+            throw 'Windows-x64-Installer im Build-Artefakt nicht gefunden.'
+          }
+          if ($installer.Length -lt 1MB) {
+            throw 'Installer ist unerwartet klein; Release wird abgebrochen.'
+          }
+          "INSTALLER_PATH=$($installer.FullName)" >> $env:GITHUB_ENV
+          Get-FileHash $installer.FullName -Algorithm SHA256
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -Path . -Filter 'KI-Musik-Setup-*-x64.exe' -Recurse | Select-Object -First 1
+          $notes = @'
+          ## KI-Musik Standalone v0.8.0
+
+          Windows x64 installer.
+
+          **Teststatus:** Der Windows-Installer und der Start der lokalen Weboberfläche wurden in einem automatisierten Windows-Testlauf geprüft. Eine vollständige Musikgenerierung wurde mit diesem Release-Artefakt noch nicht nachgewiesen.
+
+          Modelle werden bei Bedarf durch die Anwendung geladen. Die ursprüngliche Home-Assistant-Addon-Version bleibt separat.
+          '@
+          gh release create v0.8.0 "$($installer.FullName)" --repo Joni12v/Ki-musik-generator --title "KI-Musik Standalone v0.8.0" --notes $notes
