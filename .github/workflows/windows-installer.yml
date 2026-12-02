@@ -21,9 +21,19 @@ jobs:
           if (!(Test-Path $archive)) { throw "Standalone-Archiv fehlt: $archive" }
           $extract = Join-Path $env:RUNNER_TEMP "ki-musik-source"
           Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
-          $project = Join-Path $extract "KI-Musik-Standalone"
+          # Das hochgeladene Archiv enthält den Projektinhalt direkt im ZIP-Stamm.
+          $project = $extract
           if (!(Test-Path (Join-Path $project "requirements.txt"))) {
-            throw "Erwarteter Projektordner KI-Musik-Standalone oder requirements.txt fehlt."
+            $candidate = Get-ChildItem -Path $extract -Filter "requirements.txt" -File -Recurse |
+              Where-Object { Test-Path (Join-Path $_.DirectoryName "scripts/package-windows.ps1") } |
+              Select-Object -First 1
+            if ($candidate) { $project = $candidate.DirectoryName }
+          }
+          if (!(Test-Path (Join-Path $project "requirements.txt")) -or
+              !(Test-Path (Join-Path $project "scripts/package-windows.ps1"))) {
+            Write-Host "Archivinhalt:"
+            Get-ChildItem -Path $extract -Force -Recurse | Select-Object -First 100 FullName
+            throw "requirements.txt oder scripts/package-windows.ps1 wurde im Archiv nicht gefunden."
           }
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
